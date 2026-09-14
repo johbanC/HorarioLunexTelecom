@@ -151,6 +151,77 @@ class ScheduleApiTest extends TestCase
         $this->assertSame(20, $emp->fresh()->break_len_min);
     }
 
+    public function test_employee_rule_override_gives_one_off_break_inside_an_interval_team(): void
+    {
+        // Dentro de CSR (regla 'interval'), un asesor puede tener su propio
+        // "descanso único" de 20 min (regla 'lunch' a nivel de empleado).
+        $emp = $this->employee($this->csr(), 'Sofía');
+        $this->putJson('/api/employees', ['id' => $emp->id, 'name' => 'Sofía', 'rule' => 'lunch', 'lunch_min' => 20])->assertOk();
+
+        $this->postJson('/api/shifts', [
+            'employee_id' => $emp->id, 'work_date' => '2026-09-10',
+            'start_time' => '08:00', 'end_time' => '17:00', 'lunch_start' => '12:00',
+        ])->assertOk();
+
+        $shift = Shift::first();
+        $this->assertSame(20, $shift->break_min);
+        $this->assertSame('manual', $shift->break_mode);
+        $this->assertSame('12:00', substr($shift->getRawOriginal('lunch_start'), 0, 5));
+
+        // Otro asesor del mismo equipo sigue con la regla normal de intervalos.
+        $otro = $this->employee($this->csr(), 'Otro');
+        $this->postJson('/api/shifts', [
+            'employee_id' => $otro->id, 'work_date' => '2026-09-10',
+            'start_time' => '08:00', 'end_time' => '17:00', 'break_mode' => 'auto',
+        ])->assertOk();
+        $this->assertSame(30, Shift::where('employee_id', $otro->id)->first()->break_min);
+        $this->assertNull(Shift::where('employee_id', $otro->id)->first()->getRawOriginal('lunch_start'));
+    }
+
+    public function test_employee_rule_override_none_has_zero_break_even_if_requested(): void
+    {
+        $emp = $this->employee($this->csr(), 'Roberto');
+        $this->putJson('/api/employees', ['id' => $emp->id, 'name' => 'Roberto', 'rule' => 'none'])->assertOk();
+
+        $this->postJson('/api/shifts', [
+            'employee_id' => $emp->id, 'work_date' => '2026-09-10',
+            'start_time' => '08:00', 'end_time' => '17:00',
+            'break_mode' => 'manual', 'break_min' => 45,
+        ])->assertOk();
+
+        $this->assertSame(0, Shift::first()->break_min);
+    }
+
+    public function test_team_rule_none_never_generates_a_break(): void
+    {
+        $team = Team::create(['name' => 'Bodega', 'rule' => 'none', 'break_paid' => true, 'sort_order' => 9]);
+        $emp = $this->employee($team, 'Mario');
+
+        $this->postJson('/api/shifts', [
+            'employee_id' => $emp->id, 'work_date' => '2026-09-10',
+            'start_time' => '08:00', 'end_time' => '20:00', 'break_mode' => 'auto',
+        ])->assertOk();
+
+        $this->assertSame(0, Shift::first()->break_min);
+    }
+
+    public function test_clearing_employee_rule_override_falls_back_to_team_rule(): void
+    {
+        $emp = $this->employee($this->csr(), 'Sofía');
+        $this->putJson('/api/employees', ['id' => $emp->id, 'name' => 'Sofía', 'rule' => 'lunch', 'lunch_min' => 20])->assertOk();
+        $this->assertSame('lunch', $emp->fresh()->rule);
+
+        $this->putJson('/api/employees', ['id' => $emp->id, 'name' => 'Sofía', 'rule' => ''])->assertOk();
+        $this->assertNull($emp->fresh()->rule);
+
+        // Ya sin override, vuelve a la regla 'interval' del equipo.
+        $this->postJson('/api/shifts', [
+            'employee_id' => $emp->id, 'work_date' => '2026-09-10',
+            'start_time' => '08:00', 'end_time' => '17:00', 'break_mode' => 'auto',
+        ])->assertOk();
+        $this->assertSame(30, Shift::first()->break_min);
+    }
+
     public function test_contabilidad_lunch_is_stored_and_fixed_at_team_length(): void
     {
         $emp = $this->employee($this->contabilidad());
@@ -244,6 +315,12 @@ class ScheduleApiTest extends TestCase
         $ventas->employees()->delete();
         $this->deleteJson('/api/teams?id='.$ventas->id)->assertOk();
         $this->assertDatabaseMissing('teams', ['slug' => 'ventas']);
+    }
+
+    public function test_team_accepts_none_rule(): void
+    {
+        $this->postJson('/api/teams', ['name' => 'Bodega', 'rule' => 'none'])
+            ->assertOk()->assertJsonPath('rule', 'none');
     }
 
     public function test_regenerate_share_token_changes_it(): void

@@ -12,7 +12,9 @@ class Employee extends Model
         'team_id',
         'name',
         'sort_order',
+        'rule',
         'break_len_min',
+        'break_interval_min',
         'lunch_min',
     ];
 
@@ -20,6 +22,7 @@ class Employee extends Model
         'team_id' => 'integer',
         'sort_order' => 'integer',
         'break_len_min' => 'integer',
+        'break_interval_min' => 'integer',
         'lunch_min' => 'integer',
     ];
 

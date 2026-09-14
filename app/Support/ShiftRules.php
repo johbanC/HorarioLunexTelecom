@@ -13,16 +13,18 @@ class ShiftRules
 {
     /**
      * Config efectiva de descanso: parte de la del equipo y aplica los overrides
-     * del asesor (employees.break_len_min / lunch_min) si están definidos.
+     * del asesor (employees.rule / break_len_min / break_interval_min / lunch_min)
+     * si están definidos. Así, dentro de un mismo equipo, distintos asesores
+     * pueden tener reglas de descanso distintas (o ninguna).
      *
      * @return array{rule:string, break_len_min:int, break_interval_min:int, lunch_min:int, break_paid:bool}
      */
     public static function configFor(?Team $team, ?Employee $employee = null): array
     {
         return [
-            'rule' => $team->rule ?? 'interval',
+            'rule' => $employee?->rule ?? $team->rule ?? 'interval',
             'break_len_min' => (int) ($employee?->break_len_min ?? $team?->break_len_min ?? 15),
-            'break_interval_min' => (int) ($team?->break_interval_min ?? 180),
+            'break_interval_min' => (int) ($employee?->break_interval_min ?? $team?->break_interval_min ?? 180),
             'lunch_min' => (int) ($employee?->lunch_min ?? $team?->lunch_min ?? 60),
             'break_paid' => (bool) ($team->break_paid ?? true),
         ];
@@ -75,6 +77,10 @@ class ShiftRules
      */
     public static function resolve(array $cfg, array $in): array
     {
+        if (($cfg['rule'] ?? 'interval') === 'none') {
+            return ['break_min' => 0, 'break_mode' => 'auto', 'lunch_start' => null];
+        }
+
         if (($cfg['rule'] ?? 'interval') === 'lunch') {
             $lunchStart = $in['lunch_start'] ?? null;
 

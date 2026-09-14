@@ -50,7 +50,7 @@ class ShiftTemplateController extends Controller
             [
                 'start_time' => $data['start_time'],
                 'end_time' => $data['end_time'],
-                'lunch_start' => ($team && $team->rule === 'lunch') ? ($data['lunch_start'] ?? null) : null,
+                'lunch_start' => $cfg['rule'] === 'lunch' ? ($data['lunch_start'] ?? null) : null,
                 'cobro' => $data['cobro'] ?? 'anticipado',
                 'active' => $data['active'] ?? true,
             ],

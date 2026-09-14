@@ -120,7 +120,7 @@ class TeamController extends Controller
     {
         $rules = [
             'name' => ['required', 'string', 'max:100'],
-            'rule' => ['nullable', 'in:interval,lunch'],
+            'rule' => ['nullable', 'in:interval,lunch,none'],
             'break_len_min' => ['nullable', 'integer', 'min:0', 'max:240'],
             'break_interval_min' => ['nullable', 'integer', 'min:30', 'max:600'],
             'lunch_min' => ['nullable', 'integer', 'min:0', 'max:240'],

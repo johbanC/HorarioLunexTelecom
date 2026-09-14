@@ -11,7 +11,7 @@ Reemplaza la versión PHP plano (que queda en la carpeta como referencia:
 
 | Pieza | Archivo |
 |---|---|
-| Migraciones | `database/migrations/2026_09_02_*` (employees, shifts), `2026_09_03_*` (teams, team_id, lunch_start) |
+| Migraciones | `database/migrations/2026_09_02_*` (employees, shifts), `2026_09_03_*` (teams, team_id, lunch_start), `2026_09_07_*` (overrides por asesor), `2026_09_14_*` (teams.rule a texto libre + regla por asesor) |
 | Modelos | `app/Models/Team.php`, `Employee.php`, `Shift.php` |
 | Controladores API | `app/Http/Controllers/Api/{Team,Employee,Shift}Controller.php` |
 | Solo lectura | `app/Http/Controllers/PublicScheduleController.php` |
@@ -19,7 +19,7 @@ Reemplaza la versión PHP plano (que queda en la carpeta como referencia:
 | Seeders | `TeamSeeder` (CSR, Contabilidad), `EmployeeSeeder` (5 asesores CSR) |
 | Plantillas / generar | `app/Models/ShiftTemplate.php`, `Api/ShiftTemplateController.php`, `Api/ScheduleController.php`, `app/Support/ShiftRules.php` |
 | Frontend | `resources/views/app.blade.php` (editable) y `public.blade.php` (solo lectura); lógica compartida en `public/assets/horario.js` + `public/assets/horario.css` |
-| Pruebas | `tests/Feature/ScheduleApiTest.php` + `TemplateScheduleTest.php` (27 casos) |
+| Pruebas | `tests/Feature/ScheduleApiTest.php` + `TemplateScheduleTest.php` (35 casos) |
 
 ## Equipos y reglas de descanso
 
@@ -29,23 +29,35 @@ Cada equipo (`teams`) tiene una `rule`:
   **15 min cada 3 h completas**, y solo si queda turno después (nunca justo al
   salir): 6 h → 1 descanso, 9 h → 2. `break_paid = true` → **no se descuenta del
   pago**. Se calcula solo en el servidor (`ShiftController`).
-- **`lunch`** (equipo Contabilidad): **1 hora de almuerzo**, con la hora de
-  inicio elegida a mano en cada turno (`shifts.lunch_start`). `break_paid = false`
-  → **sí se descuenta del pago** (turno 9:00–18:00 = 8 h pagadas). El servidor
-  valida que el almuerzo quepa completo dentro del turno.
+- **`lunch`** ("descanso único", equipo Contabilidad): **1 descanso**, con la
+  hora de inicio elegida a mano en cada turno (`shifts.lunch_start`). Su
+  duración es `lunch_min` (Contabilidad usa 60 = almuerzo, pero puede ser
+  cualquier valor). `break_paid = false` en Contabilidad → **sí se descuenta
+  del pago** (turno 9:00–18:00 = 8 h pagadas); el servidor valida que quepa
+  completo dentro del turno.
+- **`none`** ("sin descanso"): el equipo trabaja corrido, nunca se calcula
+  ningún descanso — `break_min` siempre queda en 0 sin importar lo que se
+  mande.
 
 Los parámetros (`break_len_min`, `break_interval_min`, `lunch_min`,
 `break_paid`) son editables por equipo desde el botón **⚙ Equipos**. Ahí también
-se crean equipos nuevos y se ve/regenera el enlace de cada uno.
+se crean equipos nuevos (con cualquiera de las 3 reglas) y se ve/regenera el
+enlace de cada uno. `break_paid` es una política de equipo (no tiene override
+por asesor).
 
-**Override por asesor**: en el modal **👤 Empleados**, cada empleado tiene un
-campo de minutos (descanso para equipos `interval`, almuerzo para `lunch`). Si se
-deja vacío usa el del equipo; si se pone un número, ese asesor usa ese valor
-(ej. 20 min en vez de los 15 del equipo). Columnas `employees.break_len_min` y
-`employees.lunch_min` (NULL = heredar del equipo). La regla efectiva la resuelve
-`App\Support\ShiftRules::configFor(team, employee)` y aplica al guardar/generar
-turnos y al dibujar la cuadrícula. Los turnos ya guardados mantienen su
-`break_min`; para recalcularlos hay que volver a guardarlos.
+**Regla y minutos por asesor** (dentro de un mismo equipo pueden convivir
+personas con reglas distintas — ej. en CSR unos con "15 min cada 3h" y otros
+con un descanso único de 20 min, o alguien sin descanso): en el modal
+**👤 Empleados**, cada fila tiene un selector **Regla** (heredar del equipo /
+descansos cortos / descanso único / sin descanso) y, según la regla efectiva,
+los campos de minutos correspondientes. Vacío = usar el valor del equipo.
+Columnas `employees.rule` (nullable), `employees.break_len_min`,
+`employees.break_interval_min`, `employees.lunch_min` (todas nullable = heredar
+del equipo). La regla efectiva la resuelve `App\Support\ShiftRules::configFor(
+team, employee)` (el override del empleado gana sobre el del equipo) y aplica
+al guardar/generar turnos, al dibujar la cuadrícula y en la plantilla semanal
+de ese empleado. Los turnos ya guardados mantienen su `break_min`; para
+recalcularlos hay que volver a guardarlos.
 
 Turnos que cruzan medianoche se manejan sumando 24 h. Cada turno lleva
 `cobro` = `anticipado` | `posterior`, resumido en las estadísticas.
@@ -125,9 +137,14 @@ PUT    /api/teams   {id, ...}            → {ok:true}
 DELETE /api/teams?id=X                   → {ok:true}  (409 si tiene empleados)
 POST   /api/teams/regenerate-token {id}  → {share_token}
 
-GET    /api/employees?team=ID            → [{id, team_id, name, sort_order}, ...]
-POST   /api/employees {name, team_id}    → {id, team_id, name, sort_order}
-PUT    /api/employees {id, name[, team_id]} → {ok:true}
+GET    /api/employees?team=ID            → [{id, team_id, name, sort_order, rule,
+                                             break_len_min, break_interval_min,
+                                             lunch_min}, ...]
+POST   /api/employees {name, team_id, rule?, break_len_min?,
+                       break_interval_min?, lunch_min?}  → {id, ...}
+PUT    /api/employees {id, name[, team_id][, rule][, break_len_min]
+                       [, break_interval_min][, lunch_min]} → {ok:true}
+                       (rule:"" o los numéricos en 0 = quitar el override)
 DELETE /api/employees?id=X               → {ok:true}   (cascada a sus turnos)
 
 GET    /api/shifts?month=YYYY-MM[&team=ID] → [{id, employee_id, work_date,

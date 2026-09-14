@@ -10,25 +10,27 @@ use Illuminate\Http\Request;
 
 class EmployeeController extends Controller
 {
-    /** GET /api/employees[?team=ID] → [{id, team_id, name, sort_order, break_len_min, lunch_min}, ...] */
+    /** GET /api/employees[?team=ID] → [{id, team_id, name, sort_order, rule, break_len_min, break_interval_min, lunch_min}, ...] */
     public function index(Request $request): JsonResponse
     {
         $employees = Employee::query()
             ->when($request->filled('team'), fn ($q) => $q->where('team_id', (int) $request->query('team')))
             ->orderBy('sort_order')
             ->orderBy('name')
-            ->get(['id', 'team_id', 'name', 'sort_order', 'break_len_min', 'lunch_min']);
+            ->get(['id', 'team_id', 'name', 'sort_order', 'rule', 'break_len_min', 'break_interval_min', 'lunch_min']);
 
         return response()->json($employees);
     }
 
-    /** POST /api/employees {name, team_id} → {id, team_id, name, sort_order} */
+    /** POST /api/employees {name, team_id, rule?, break_len_min?, break_interval_min?, lunch_min?} → {id, ...} */
     public function store(Request $request): JsonResponse
     {
         $data = $request->validate([
             'name' => ['required', 'string', 'max:100'],
             'team_id' => ['required', 'integer', 'exists:teams,id'],
+            'rule' => ['nullable', 'in:interval,lunch,none'],
             'break_len_min' => ['nullable', 'integer', 'min:0', 'max:240'],
+            'break_interval_min' => ['nullable', 'integer', 'min:30', 'max:600'],
             'lunch_min' => ['nullable', 'integer', 'min:0', 'max:240'],
         ]);
 
@@ -44,7 +46,9 @@ class EmployeeController extends Controller
             'name' => $name,
             'team_id' => $data['team_id'],
             'sort_order' => $nextOrder,
+            'rule' => $data['rule'] ?? null,
             'break_len_min' => ($data['break_len_min'] ?? null) ?: null,
+            'break_interval_min' => ($data['break_interval_min'] ?? null) ?: null,
             'lunch_min' => ($data['lunch_min'] ?? null) ?: null,
         ]);
 
@@ -53,19 +57,23 @@ class EmployeeController extends Controller
             'team_id' => $employee->team_id,
             'name' => $employee->name,
             'sort_order' => $employee->sort_order,
+            'rule' => $employee->rule,
             'break_len_min' => $employee->break_len_min,
+            'break_interval_min' => $employee->break_interval_min,
             'lunch_min' => $employee->lunch_min,
         ]);
     }
 
-    /** PUT /api/employees {id, name[, team_id]} → {ok:true} */
+    /** PUT /api/employees {id, name[, team_id][, rule][, break_len_min][, break_interval_min][, lunch_min]} → {ok:true} */
     public function update(Request $request): JsonResponse
     {
         $data = $request->validate([
             'id' => ['required', 'integer'],
             'name' => ['required', 'string', 'max:100'],
             'team_id' => ['nullable', 'integer', 'exists:teams,id'],
+            'rule' => ['nullable', 'in:interval,lunch,none'],
             'break_len_min' => ['nullable', 'integer', 'min:0', 'max:240'],
+            'break_interval_min' => ['nullable', 'integer', 'min:30', 'max:600'],
             'lunch_min' => ['nullable', 'integer', 'min:0', 'max:240'],
         ]);
 
@@ -84,9 +92,16 @@ class EmployeeController extends Controller
             $employee->team_id = $data['team_id'];
             $employee->sort_order = (int) (Employee::where('team_id', $data['team_id'])->max('sort_order') ?? -1) + 1;
         }
-        // Solo se tocan los overrides si vienen en la petición (0/"" = quitar override).
+        // Solo se tocan los overrides si vienen en la petición
+        // (rule vacío = heredar del equipo; 0/"" en los numéricos = quitar override).
+        if ($request->has('rule')) {
+            $employee->rule = $data['rule'] ?? null;
+        }
         if ($request->has('break_len_min')) {
             $employee->break_len_min = ($data['break_len_min'] ?? null) ?: null;
+        }
+        if ($request->has('break_interval_min')) {
+            $employee->break_interval_min = ($data['break_interval_min'] ?? null) ?: null;
         }
         if ($request->has('lunch_min')) {
             $employee->lunch_min = ($data['lunch_min'] ?? null) ?: null;

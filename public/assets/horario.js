@@ -77,28 +77,32 @@
     });
   }
 
-  // ---------------- reglas del equipo ----------------
+  // ---------------- reglas del equipo / asesor ----------------
+  // Un asesor puede tener su propia regla de descanso (interval/lunch/none) y
+  // sus propios minutos, distinta a la del resto de su equipo. Sin override,
+  // hereda la del equipo.
   function team() { return state.team || {}; }
-  function isLunch() { return team().rule === "lunch"; }
   function breakPaid() { return !!team().break_paid; }
   function breakLen() { return +team().break_len_min || 15; }
   function breakEvery() { return +team().break_interval_min || 180; }
   function lunchLen() { return +team().lunch_min || 60; }
 
-  // Config de descanso efectiva para un asesor: sus overrides (break_len_min /
-  // lunch_min) o, si no tiene, los del equipo.
   function empCfg(empId) {
     var e = empId ? state.employees.find(function (x) { return x.id === String(empId); }) : null;
     return {
+      rule: (e && e.rule) || team().rule || "interval",
       len: (e && +e.break_len_min) || breakLen(),
-      every: breakEvery(),
+      every: (e && +e.break_interval_min) || breakEvery(),
       lunch: (e && +e.lunch_min) || lunchLen()
     };
   }
+  function isLunch(empId) { return empCfg(empId).rule === "lunch"; }
+  function isNone(empId) { return empCfg(empId).rule === "none"; }
 
-  // regla 'interval' (CSR): un descanso corto solo si, al completar el bloque,
+  // regla 'interval': un descanso corto solo si, al completar el bloque,
   // todavía queda turno después (nunca justo al salir).
   function autoBreakMinutes(start, end, empId) {
+    if (isNone(empId)) return 0;
     var c = empCfg(empId), total = grossMinutes(start, end), count = 0, k = 1;
     while (k * c.every + c.len <= total) { count++; k++; }
     return count * c.len;
@@ -111,7 +115,9 @@
     if (total <= 0) return [];
     var c = empCfg(s.empId);
 
-    if (isLunch()) {
+    if (c.rule === "none") return [];
+
+    if (c.rule === "lunch") {
       if (!s.lunchStart) return [];
       var lu = timeToMin(s.lunchStart);
       var off = lu - startAbs;
@@ -262,7 +268,9 @@
       .map(function (e) {
         return {
           id: String(e.id), name: e.name, order: e.sort_order,
+          rule: e.rule || null,
           break_len_min: e.break_len_min || null,
+          break_interval_min: e.break_interval_min || null,
           lunch_min: e.lunch_min || null
         };
       })
@@ -440,10 +448,18 @@
     if (el) el.textContent = MESES[m - 1] + " " + y;
   }
 
+  var TEAM_RULE_LABEL = { interval: "Descansos cortos", lunch: "Descanso único", none: "Sin descanso (turno corrido)" };
+  function ruleOptionsHtml(selected) {
+    return ["interval", "lunch", "none"].map(function (r) {
+      return '<option value="' + r + '"' + (selected === r ? " selected" : "") + '>' + TEAM_RULE_LABEL[r] + '</option>';
+    }).join("");
+  }
   function ruleLabel(t) {
+    if (t.rule === "none") return "sin descanso · corrido";
+    var payNote = t.break_paid ? "" : " · se descuenta";
     return t.rule === "lunch"
-      ? (t.lunch_min + " min almuerzo · se descuenta")
-      : (t.break_len_min + " min cada " + fmtH(t.break_interval_min / 60) + "h" + (t.break_paid ? "" : " · se descuenta"));
+      ? (t.lunch_min + " min descanso único" + payNote)
+      : (t.break_len_min + " min cada " + fmtH(t.break_interval_min / 60) + "h" + payNote);
   }
 
   function renderTeamStrip() {
@@ -596,14 +612,14 @@
         var totalMin = grossMinutes(r.shift.start, r.shift.end);
         var sEnd = sMin + totalMin;
         var brks = breakSlots(r.shift);
-        var brkKind = isLunch() ? "Almuerzo" : "Descanso";
+        var brkKind = isLunch(r.emp.id) ? "Almuerzo" : "Descanso";
         for (var hh = hr.start; hh < hr.end; hh++) {
           var cs = hh * 60, ce = hh * 60 + 60;
           var segs = hourCellSegments(cs, ce, sMin, sEnd, brks);
           var cellBrks = brks.filter(function (b) { return (sMin + b.startOffset) < ce && cs < (sMin + b.endOffset); });
           var cellTitle = cellBrks.map(function (b) {
             return brkKind + " " + b.start + "–" + b.end + " · " + (b.endOffset - b.startOffset) + " min" +
-              (isLunch() ? " (se descuenta)" : " (no se descuenta)");
+              (breakPaid() ? " (no se descuenta)" : " (se descuenta)");
           }).join(" · ");
           body += '<td class="hcell" title="' + escapeHtml(cellTitle) + '"' + editAttr + ' data-date="' + dk + '" data-emp="' + r.emp.id + '" data-idx="' + r.idx + '">';
           body += '<div class="hbar">';
@@ -696,7 +712,11 @@
     var selectedEmp = String(defaultEmp);
     s.empId = selectedEmp;
 
-    if (isLunch()) {
+    if (isNone(selectedEmp)) {
+      s.breakMode = "auto";
+      s.breakMin = 0;
+      s.lunchStart = null;
+    } else if (isLunch(selectedEmp)) {
       s.breakMode = "manual";
       if (!s.lunchStart) s.lunchStart = defaultLunchStart(s, selectedEmp);
       s.breakMin = empCfg(selectedEmp).lunch;
@@ -710,34 +730,45 @@
 
     var root = document.getElementById("modalRoot");
 
+    function ruleOverrideNote() {
+      var emp = state.employees.find(function (e) { return e.id === String(selectedEmp); });
+      return (emp && emp.rule)
+        ? ' <span style="color:var(--accent);">(regla propia de ' + escapeHtml(emp.name) + ')</span>'
+        : '';
+    }
     function breakBlock() {
       var c = empCfg(selectedEmp);
-      var override = c.len !== breakLen() || c.lunch !== lunchLen();
-      var ovNote = override ? ' <span style="color:var(--accent);">(ajuste propio de ' + escapeHtml((state.employees.find(function (e) { return e.id === String(selectedEmp); }) || {}).name || "") + ')</span>' : '';
-      if (isLunch()) {
+      var payNote = breakPaid() ? "no se descuenta del pago" : "se descuenta del pago";
+
+      if (c.rule === "none") {
+        return '<div class="hint">Este asesor trabaja corrido, sin descanso' + ruleOverrideNote() + '.</div>';
+      }
+      if (c.rule === "lunch") {
         return '<div class="field-row">' +
-          '<div class="field"><label>Inicio almuerzo</label><input type="time" id="fLunch" value="' + esc(s.lunchStart) + '"></div>' +
+          '<div class="field"><label>Inicio del descanso</label><input type="time" id="fLunch" value="' + esc(s.lunchStart) + '"></div>' +
           '<div class="field"><label>Horas pagadas</label><input type="text" class="mono" value="' + fmtH(paidHours(s)) + 'h" disabled></div>' +
           '</div>' +
-          '<div class="hint">Almuerzo de ' + c.lunch + ' min · se descuenta del pago' + ovNote + '</div>';
+          '<div class="hint">Descanso único de ' + c.lunch + ' min · ' + payNote + ruleOverrideNote() + '</div>';
       }
       return '<div class="field-row">' +
         '<div class="field"><label>Descanso (min)' + (s.breakMode === "auto" ? ' · auto' : '') + '</label><input type="number" min="0" step="5" id="fBreak" value="' + (s.breakMin || 0) + '"' + (s.breakMode === "auto" ? ' disabled' : '') + '></div>' +
         '<div class="field"><label>Horas pagadas</label><input type="text" class="mono" value="' + fmtH(paidHours(s)) + 'h" disabled></div>' +
         '</div>' +
-        (override ? '<div class="hint">' + c.len + ' min cada ' + fmtH(c.every / 60) + 'h' + ovNote + '</div>' : '') +
+        '<div class="hint">' + c.len + ' min cada ' + fmtH(c.every / 60) + 'h · ' + payNote + ruleOverrideNote() + '</div>' +
         '<button type="button" class="btn ghost small" style="padding:4px 0 0;" id="toggleBreak">' +
         (s.breakMode === "auto" ? "Ajustar descanso manualmente" : "Usar regla automática (" + c.len + " min cada " + fmtH(c.every / 60) + "h)") + '</button>';
     }
     function brkLabelHtml() {
+      var rule = empCfg(selectedEmp).rule;
+      if (rule === "none") return "";
       var slots = breakSlots(s);
-      if (isLunch()) {
+      if (rule === "lunch") {
         return slots.length
-          ? '<div class="brk-label" style="margin-top:6px;"><span class="dash"></span>Almuerzo: ' + slots[0].start + '–' + slots[0].end + ' · se descuenta del pago</div>'
-          : '<div class="brk-label" style="margin-top:6px;">El almuerzo no cabe dentro del turno.</div>';
+          ? '<div class="brk-label" style="margin-top:6px;"><span class="dash"></span>Descanso: ' + slots[0].start + '–' + slots[0].end + '</div>'
+          : '<div class="brk-label" style="margin-top:6px;">El descanso no cabe dentro del turno.</div>';
       }
       return slots.length
-        ? '<div class="brk-label" style="margin-top:6px;"><span class="dash"></span>Descanso: ' + slots.map(function (b) { return b.start + '–' + b.end; }).join(', ') + ' · no se descuenta del pago</div>'
+        ? '<div class="brk-label" style="margin-top:6px;"><span class="dash"></span>Descanso: ' + slots.map(function (b) { return b.start + '–' + b.end; }).join(', ') + '</div>'
         : '<div class="brk-label" style="margin-top:6px;">Sin descanso (turno corto)</div>';
     }
 
@@ -804,23 +835,29 @@
         '</div></div>';
       root.innerHTML = html;
 
+      function resyncBreakFor(recomputeLunchStart) {
+        if (isNone(selectedEmp)) { s.breakMode = "auto"; s.breakMin = 0; s.lunchStart = null; }
+        else if (isLunch(selectedEmp)) {
+          if (recomputeLunchStart || !s.lunchStart) s.lunchStart = defaultLunchStart(s, selectedEmp);
+          s.breakMin = empCfg(selectedEmp).lunch;
+        } else if (s.breakMode !== "manual") {
+          s.breakMin = autoBreakMinutes(s.start, s.end, selectedEmp);
+        }
+      }
       document.getElementById("empSelect").addEventListener("change", function () {
         selectedEmp = this.value;
         s.empId = selectedEmp;
-        if (isLunch()) { s.breakMin = empCfg(selectedEmp).lunch; }
-        else if (s.breakMode !== "manual") s.breakMin = autoBreakMinutes(s.start, s.end, selectedEmp);
+        resyncBreakFor(false);
         draw();
       });
       document.getElementById("fStart").addEventListener("input", function () {
         s.start = this.value;
-        if (isLunch()) { s.lunchStart = defaultLunchStart(s, selectedEmp); s.breakMin = empCfg(selectedEmp).lunch; }
-        else if (s.breakMode !== "manual") s.breakMin = autoBreakMinutes(s.start, s.end, selectedEmp);
+        resyncBreakFor(true);
         draw();
       });
       document.getElementById("fEnd").addEventListener("input", function () {
         s.end = this.value;
-        if (isLunch()) { s.breakMin = empCfg(selectedEmp).lunch; }
-        else if (s.breakMode !== "manual") s.breakMin = autoBreakMinutes(s.start, s.end, selectedEmp);
+        resyncBreakFor(false);
         draw();
       });
       var fLunch = document.getElementById("fLunch");
@@ -847,7 +884,7 @@
         apiSend("shifts/repeat", "POST", {
           employee_id: +selectedEmp, month: state.monthKey, weekdays: days,
           start_time: s.start, end_time: s.end,
-          lunch_start: isLunch() ? (s.lunchStart || null) : null,
+          lunch_start: isLunch(selectedEmp) ? (s.lunchStart || null) : null,
           cobro: s.cobro === "posterior" ? "posterior" : "anticipado"
         }).then(function (r) {
           out.textContent = "Listo: " + r.created + " creado(s), " + r.skipped + " omitido(s).";
@@ -862,7 +899,7 @@
           apiSend("templates", "POST", {
             employee_id: +selectedEmp, kind: btn.getAttribute("data-savetpl"),
             start_time: s.start, end_time: s.end,
-            lunch_start: isLunch() ? (s.lunchStart || null) : null,
+            lunch_start: isLunch(selectedEmp) ? (s.lunchStart || null) : null,
             cobro: s.cobro === "posterior" ? "posterior" : "anticipado", active: true
           }).then(function () { out.textContent = "Plantilla guardada."; })
             .catch(function (e) { out.textContent = ""; alert("No se pudo guardar la plantilla: " + e.message); });
@@ -888,8 +925,8 @@
           start_time: s.start,
           end_time: s.end,
           break_min: s.breakMin || 0,
-          break_mode: isLunch() ? "manual" : (s.breakMode || "auto"),
-          lunch_start: isLunch() ? (s.lunchStart || null) : null,
+          break_mode: isLunch(selectedEmp) ? "manual" : (s.breakMode || "auto"),
+          lunch_start: isLunch(selectedEmp) ? (s.lunchStart || null) : null,
           cobro: s.cobro === "posterior" ? "posterior" : "anticipado"
         };
         var req;
@@ -924,26 +961,44 @@
         '</div></div>';
       root.innerHTML = html;
 
-      var lunchTeam = isLunch();
-      var ovField = lunchTeam ? "lunch_min" : "break_len_min";
-      var ovLabel = lunchTeam ? "Almuerzo" : "Descanso";
-      var teamDefault = lunchTeam ? lunchLen() : breakLen();
+      var RULE_LABEL = { interval: "Descansos cortos", lunch: "Descanso único", none: "Sin descanso" };
+      function ruleSelectHtml(e) {
+        var opts = ["", "interval", "lunch", "none"].map(function (r) {
+          var label = r === "" ? "Heredar del equipo (" + RULE_LABEL[team().rule || "interval"] + ")" : RULE_LABEL[r];
+          return '<option value="' + r + '"' + ((e.rule || "") === r ? " selected" : "") + '>' + label + '</option>';
+        }).join("");
+        return '<select class="ov-rule" data-id="' + e.id + '">' + opts + '</select>';
+      }
+      function ovFieldsHtml(e) {
+        var rule = e.rule || team().rule || "interval";
+        if (rule === "none") return '<span class="hint">Sin descanso</span>';
+        if (rule === "lunch") {
+          return '<span class="ov-wrap" title="Duración del descanso único · vacío = usar la del equipo (' + lunchLen() + ')">' +
+            '<input class="ov" data-id="' + e.id + '" data-f="lunch_min" type="number" min="0" step="5" placeholder="' + lunchLen() + '" value="' + (e.lunch_min || "") + '"> min, una vez (horario manual en el turno)</span>';
+        }
+        return '<span class="ov-wrap" title="Minutos de descanso y cada cuántos minutos · vacío = usar el del equipo">' +
+          '<input class="ov" data-id="' + e.id + '" data-f="break_len_min" type="number" min="0" step="5" placeholder="' + breakLen() + '" value="' + (e.break_len_min || "") + '"> min cada ' +
+          '<input class="ov" data-id="' + e.id + '" data-f="break_interval_min" type="number" min="30" step="30" placeholder="' + breakEvery() + '" value="' + (e.break_interval_min || "") + '"> min</span>';
+      }
 
       var rows = document.getElementById("empRows");
       rows.innerHTML = state.employees.map(function (e) {
-        var ov = lunchTeam ? e.lunch_min : e.break_len_min;
-        return '<div class="emp-list-row"><input class="rename" data-id="' + e.id + '" type="text" value="' + escapeHtml(e.name) + '">' +
-          '<span class="ov-wrap" title="' + ovLabel + ' propio en minutos · vacío = usar el del equipo (' + teamDefault + ')">' +
-          '<input class="ov" data-id="' + e.id + '" type="number" min="0" step="5" placeholder="' + teamDefault + '" value="' + (ov || "") + '"> min</span>' +
+        return '<div class="emp-list-row" style="flex-wrap:wrap;"><input class="rename" data-id="' + e.id + '" type="text" value="' + escapeHtml(e.name) + '">' +
+          ruleSelectHtml(e) + ovFieldsHtml(e) +
           '<button class="btn small danger" data-del="' + e.id + '">Eliminar</button></div>';
       }).join("") || '<div class="modal-sub">Sin empleados todavía.</div>';
 
       rows.querySelectorAll("input.rename").forEach(function (inp) {
         inp.addEventListener("change", function () { renameEmployee(inp.getAttribute("data-id"), inp.value.trim()); });
       });
+      rows.querySelectorAll("select.ov-rule").forEach(function (sel) {
+        sel.addEventListener("change", function () {
+          setEmpOverride(sel.getAttribute("data-id"), "rule", sel.value).then(draw);
+        });
+      });
       rows.querySelectorAll("input.ov").forEach(function (inp) {
         inp.addEventListener("change", function () {
-          setEmpOverride(inp.getAttribute("data-id"), ovField, inp.value === "" ? 0 : (+inp.value || 0)).then(draw);
+          setEmpOverride(inp.getAttribute("data-id"), inp.getAttribute("data-f"), inp.value === "" ? 0 : (+inp.value || 0)).then(draw);
         });
       });
       rows.querySelectorAll("[data-del]").forEach(function (btn) {
@@ -1005,10 +1060,13 @@
     var root = document.getElementById("modalRoot");
 
     function paramFields(t) {
+      if (t.rule === "none") {
+        return '<div class="team-rule-fields"><div class="hint">Sin descanso: los turnos de este equipo trabajan corrido, no se calcula ningún descanso.</div></div>';
+      }
       if (t.rule === "lunch") {
         return '<div class="team-rule-fields">' +
           '<div class="field-row">' +
-          '<div class="field"><label>Almuerzo (min)</label><input type="number" min="0" step="15" data-f="lunch_min" value="' + (t.lunch_min || 60) + '"></div>' +
+          '<div class="field"><label>Descanso único (min)</label><input type="number" min="0" step="5" data-f="lunch_min" value="' + (t.lunch_min || 60) + '"></div>' +
           '<div class="field"><label>¿Se paga?</label><select data-f="break_paid"><option value="0"' + (t.break_paid ? "" : " selected") + '>No, se descuenta</option><option value="1"' + (t.break_paid ? " selected" : "") + '>Sí, se paga</option></select></div>' +
           '</div></div>';
       }
@@ -1026,7 +1084,7 @@
       return '<div class="team-rule-fields" data-team-card="' + t.id + '" style="background:var(--surface);">' +
         '<div class="field-row">' +
         '<div class="field"><label>Nombre</label><input type="text" data-f="name" value="' + escapeHtml(t.name) + '"></div>' +
-        '<div class="field"><label>Regla</label><select data-f="rule"><option value="interval"' + (t.rule === "interval" ? " selected" : "") + '>Descansos cortos (CSR)</option><option value="lunch"' + (t.rule === "lunch" ? " selected" : "") + '>Hora de almuerzo</option></select></div>' +
+        '<div class="field"><label>Regla</label><select data-f="rule">' + ruleOptionsHtml(t.rule) + '</select></div>' +
         '</div>' +
         '<div data-params="1">' + paramFields(t) + '</div>' +
         '<label style="font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;">Enlace para el equipo (solo lectura)</label>' +
@@ -1047,7 +1105,7 @@
         '<label style="font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;">Nuevo equipo</label>' +
         '<div class="field-row" style="margin-top:6px;">' +
         '<div class="field"><input type="text" id="newTeamName" placeholder="Nombre (ej. Ventas)"></div>' +
-        '<div class="field"><select id="newTeamRule"><option value="interval">Descansos cortos (CSR)</option><option value="lunch">Hora de almuerzo</option></select></div>' +
+        '<div class="field"><select id="newTeamRule">' + ruleOptionsHtml("interval") + '</select></div>' +
         '</div>' +
         '<button class="btn primary small" id="addTeamBtn">+ Crear equipo</button>' +
         '</div>' +
@@ -1148,8 +1206,8 @@
 
     function rowFields(empId, kind) {
       var t = tplOf(empId, kind) || { start_time: "08:00", end_time: "17:00", lunch_start: "13:00", cobro: "anticipado", active: false };
-      var lunchField = isLunch()
-        ? '<div class="field"><label>Almuerzo</label><input type="time" data-f="lunch_start" value="' + esc(t.lunch_start || "13:00") + '"></div>'
+      var lunchField = isLunch(empId)
+        ? '<div class="field"><label>Descanso (inicio)</label><input type="time" data-f="lunch_start" value="' + esc(t.lunch_start || "13:00") + '"></div>'
         : '';
       return '<div class="field-row" data-tpl="1" data-emp="' + empId + '" data-kind="' + kind + '">' +
         '<div class="field"><label>Entrada</label><input type="time" data-f="start_time" value="' + esc(t.start_time) + '"></div>' +
