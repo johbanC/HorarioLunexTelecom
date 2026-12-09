@@ -86,6 +86,7 @@ class ShiftController extends Controller
             'break_mode' => ['nullable', 'in:auto,manual'],
             'lunch_start' => ['nullable', 'date_format:H:i'],
             'cobro' => ['nullable', 'in:anticipado,posterior'],
+            'tipo' => ['nullable', 'in:normal,capacitacion'],
         ];
 
         if ($requireId) {
@@ -121,6 +122,7 @@ class ShiftController extends Controller
             'break_mode' => $resolved['break_mode'],
             'lunch_start' => $resolved['lunch_start'],
             'cobro' => ($data['cobro'] ?? 'anticipado') === 'posterior' ? 'posterior' : 'anticipado',
+            'tipo' => ($data['tipo'] ?? 'normal') === 'capacitacion' ? 'capacitacion' : 'normal',
         ];
     }
 }

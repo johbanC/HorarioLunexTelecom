@@ -14,6 +14,7 @@ class ShiftTemplate extends Model
         'end_time',
         'lunch_start',
         'cobro',
+        'tipo',
         'active',
     ];
 
@@ -37,6 +38,7 @@ class ShiftTemplate extends Model
             'end_time' => substr((string) $this->getRawOriginal('end_time'), 0, 5),
             'lunch_start' => $this->getRawOriginal('lunch_start') ? substr((string) $this->getRawOriginal('lunch_start'), 0, 5) : null,
             'cobro' => $this->cobro,
+            'tipo' => $this->tipo ?? 'normal',
             'active' => (bool) $this->active,
         ];
     }

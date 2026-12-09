@@ -257,7 +257,8 @@
         breakMin: +r.break_min,
         breakMode: r.break_mode,
         lunchStart: r.lunch_start || null,
-        cobro: r.cobro
+        cobro: r.cobro,
+        tipo: r.tipo === "capacitacion" ? "capacitacion" : "normal"
       });
     });
     state.monthData = { days: days };
@@ -602,8 +603,10 @@
           : col.bg;
         body += '<tr class="' + rowClass + '">';
         if (i === 0) body += dateCell;
-        body += '<td class="emp-col"' + editAttr + ' data-date="' + dk + '" data-emp="' + r.emp.id + '" data-idx="' + r.idx + '" style="border-left:4px solid ' + cobroColor + ';">' +
-          '<div class="emp-name">' + escapeHtml(r.emp.name) + '</div>' +
+        var isCap = r.shift.tipo === "capacitacion";
+        body += '<td class="emp-col' + (isCap ? ' tipo-cap' : '') + '"' + editAttr + ' data-date="' + dk + '" data-emp="' + r.emp.id + '" data-idx="' + r.idx + '" style="border-left:4px solid ' + cobroColor + ';">' +
+          '<div class="emp-name">' + escapeHtml(r.emp.name) +
+          (isCap ? ' <span class="tipo-badge" title="Horario de capacitación">Capacitación</span>' : '') + '</div>' +
           '<div class="emp-time mono">' + esc(r.shift.start) + '–' + esc(r.shift.end) +
           (EDITABLE ? ' <button class="add-more" data-add-emp="' + r.emp.id + '" data-add-date="' + dk + '" title="Agregar otro turno a ' + escapeHtml(r.emp.name) + ' ese día">＋ turno</button>' : '') +
           '</div>' +
@@ -625,7 +628,10 @@
           body += '<div class="hbar">';
           segs.forEach(function (sg) {
             var style = 'width:' + sg.pct + '%;';
-            if (sg.type === "work") style += 'background:' + col.bg + ';';
+            if (sg.type === "work") {
+              // Capacitación: las barras de trabajo van rayadas para distinguirlas del horario normal.
+              style += 'background:' + (isCap ? 'repeating-linear-gradient(45deg,rgba(255,255,255,.38) 0 4px,transparent 4px 8px),' : '') + col.bg + ';';
+            }
             body += '<div class="hseg ' + sg.type + '" style="' + style + '"></div>';
           });
           body += '</div></td>';
@@ -692,9 +698,9 @@
     var s;
     if (!isNew) {
       var src = (state.monthData.days[dateK] && state.monthData.days[dateK][empId] && state.monthData.days[dateK][empId][shiftIdx]);
-      s = src ? Object.assign({}, src) : { start: "08:00", end: "17:00", cobro: "anticipado" };
+      s = src ? Object.assign({}, src) : { start: "08:00", end: "17:00", cobro: "anticipado", tipo: "normal" };
     } else {
-      s = { start: "08:00", end: "17:00", cobro: "anticipado" };
+      s = { start: "08:00", end: "17:00", cobro: "anticipado", tipo: "normal" };
       // Turno adicional ("está cubriendo horas"): arranca donde terminó el último
       // turno de esa persona ese día.
       var mine = (empId && state.monthData.days[dateK] && state.monthData.days[dateK][empId]) || [];
@@ -703,6 +709,7 @@
         s.start = lastEnd;
         s.end = minToTime(timeToMin(lastEnd) + 180);
         s.cobro = mine[mine.length - 1].cobro || "anticipado";
+        s.tipo = mine[mine.length - 1].tipo || "normal";
       }
     }
     if (!s.breakMode) s.breakMode = "auto";
@@ -823,6 +830,11 @@
         timelineHtml(s, true) +
         brkLabelHtml() +
         overlapNote() +
+        '<div class="field" style="margin-top:12px;margin-bottom:0;"><label>Tipo de horario</label></div>' +
+        '<div class="cobro-toggle">' +
+        '<button type="button" class="' + (s.tipo !== "capacitacion" ? "active normal" : "") + '" data-tipo="normal">Horario normal</button>' +
+        '<button type="button" class="' + (s.tipo === "capacitacion" ? "active capacitacion" : "") + '" data-tipo="capacitacion">Capacitación</button>' +
+        '</div>' +
         '<div class="cobro-toggle" style="margin-top:12px;">' +
         '<button type="button" class="' + (s.cobro !== "posterior" ? "active anticipado" : "") + '" data-cobro="anticipado">Cobro anticipado</button>' +
         '<button type="button" class="' + (s.cobro === "posterior" ? "active posterior" : "") + '" data-cobro="posterior">Cobro posterior</button>' +
@@ -870,6 +882,9 @@
         else { s.breakMode = "auto"; s.breakMin = autoBreakMinutes(s.start, s.end, selectedEmp); }
         draw();
       });
+      root.querySelectorAll("[data-tipo]").forEach(function (btn) {
+        btn.addEventListener("click", function () { s.tipo = btn.getAttribute("data-tipo"); draw(); });
+      });
       root.querySelectorAll("[data-cobro]").forEach(function (btn) {
         btn.addEventListener("click", function () { s.cobro = btn.getAttribute("data-cobro"); draw(); });
       });
@@ -885,7 +900,8 @@
           employee_id: +selectedEmp, month: state.monthKey, weekdays: days,
           start_time: s.start, end_time: s.end,
           lunch_start: isLunch(selectedEmp) ? (s.lunchStart || null) : null,
-          cobro: s.cobro === "posterior" ? "posterior" : "anticipado"
+          cobro: s.cobro === "posterior" ? "posterior" : "anticipado",
+          tipo: s.tipo === "capacitacion" ? "capacitacion" : "normal"
         }).then(function (r) {
           out.textContent = "Listo: " + r.created + " creado(s), " + r.skipped + " omitido(s).";
           return loadMonth(state.monthKey);
@@ -900,7 +916,8 @@
             employee_id: +selectedEmp, kind: btn.getAttribute("data-savetpl"),
             start_time: s.start, end_time: s.end,
             lunch_start: isLunch(selectedEmp) ? (s.lunchStart || null) : null,
-            cobro: s.cobro === "posterior" ? "posterior" : "anticipado", active: true
+            cobro: s.cobro === "posterior" ? "posterior" : "anticipado",
+            tipo: s.tipo === "capacitacion" ? "capacitacion" : "normal", active: true
           }).then(function () { out.textContent = "Plantilla guardada."; })
             .catch(function (e) { out.textContent = ""; alert("No se pudo guardar la plantilla: " + e.message); });
         });
@@ -927,7 +944,8 @@
           break_min: s.breakMin || 0,
           break_mode: isLunch(selectedEmp) ? "manual" : (s.breakMode || "auto"),
           lunch_start: isLunch(selectedEmp) ? (s.lunchStart || null) : null,
-          cobro: s.cobro === "posterior" ? "posterior" : "anticipado"
+          cobro: s.cobro === "posterior" ? "posterior" : "anticipado",
+          tipo: s.tipo === "capacitacion" ? "capacitacion" : "normal"
         };
         var req;
         if (isNew) {

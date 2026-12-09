@@ -16,6 +16,7 @@ class Shift extends Model
         'break_mode',
         'lunch_start',
         'cobro',
+        'tipo',
     ];
 
     protected $casts = [
@@ -44,6 +45,7 @@ class Shift extends Model
             'break_mode' => $this->break_mode,
             'lunch_start' => $this->asHm($this->getRawOriginal('lunch_start')),
             'cobro' => $this->cobro,
+            'tipo' => $this->tipo ?? 'normal',
         ];
     }
 

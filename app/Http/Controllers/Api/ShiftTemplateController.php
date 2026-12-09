@@ -34,6 +34,7 @@ class ShiftTemplateController extends Controller
             'end_time' => ['required', 'date_format:H:i'],
             'lunch_start' => ['nullable', 'date_format:H:i'],
             'cobro' => ['nullable', 'in:anticipado,posterior'],
+            'tipo' => ['nullable', 'in:normal,capacitacion'],
             'active' => ['nullable', 'boolean'],
         ]);
 
@@ -52,6 +53,7 @@ class ShiftTemplateController extends Controller
                 'end_time' => $data['end_time'],
                 'lunch_start' => $cfg['rule'] === 'lunch' ? ($data['lunch_start'] ?? null) : null,
                 'cobro' => $data['cobro'] ?? 'anticipado',
+                'tipo' => $data['tipo'] ?? 'normal',
                 'active' => $data['active'] ?? true,
             ],
         );

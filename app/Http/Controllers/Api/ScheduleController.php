@@ -56,6 +56,7 @@ class ScheduleController extends Controller
                     'end_time' => substr((string) $tpl->getRawOriginal('end_time'), 0, 5),
                     'lunch_start' => $tpl->getRawOriginal('lunch_start') ? substr((string) $tpl->getRawOriginal('lunch_start'), 0, 5) : null,
                     'cobro' => $tpl->cobro,
+                    'tipo' => $tpl->tipo,
                 ]);
 
                 $done ? $created++ : $skipped++;
@@ -80,6 +81,7 @@ class ScheduleController extends Controller
             'end_time' => ['required', 'date_format:H:i'],
             'lunch_start' => ['nullable', 'date_format:H:i'],
             'cobro' => ['nullable', 'in:anticipado,posterior'],
+            'tipo' => ['nullable', 'in:normal,capacitacion'],
         ]);
 
         $employee = Employee::findOrFail($data['employee_id']);
@@ -99,6 +101,7 @@ class ScheduleController extends Controller
                 'end_time' => $data['end_time'],
                 'lunch_start' => $data['lunch_start'] ?? null,
                 'cobro' => $data['cobro'] ?? 'anticipado',
+                'tipo' => $data['tipo'] ?? 'normal',
             ]);
 
             $done ? $created++ : $skipped++;
@@ -155,6 +158,7 @@ class ScheduleController extends Controller
             'break_mode' => $resolved['break_mode'],
             'lunch_start' => $resolved['lunch_start'],
             'cobro' => ($in['cobro'] ?? 'anticipado') === 'posterior' ? 'posterior' : 'anticipado',
+            'tipo' => ($in['tipo'] ?? 'normal') === 'capacitacion' ? 'capacitacion' : 'normal',
         ]);
 
         return [true, 'created'];
